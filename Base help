@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+
+/**
+ * @title TheFirstHelp
+ * @dev A decentralized bounty and support protocol on Base L2.
+ */
+contract BaseHelp is Ownable, ReentrancyGuard {
+    struct HelpRequest {
+        address asker;
+        address helper;
+        uint256 reward;
+        string description; // IPFS hash or plain text
+        bool isCompleted;
+        bool isResolved;
+    }
+
+    mapping(uint256 => HelpRequest) public requests;
+    uint256 public nextRequestId;
+
+    event HelpRequested(uint256 requestId, address indexed asker, uint256 reward);
+    event HelpProvided(uint256 requestId, address indexed helper);
+    event RewardReleased(uint256 requestId, address indexed helper, uint256 amount);
+
+    constructor() Ownable(msg.sender) {}
+
+    /**
+     * @notice Post a request for help and lock the reward.
+     */
+    function requestHelp(string calldata _description) external payable {
+        require(msg.value > 0, "Reward must be greater than zero");
+
+        requests[nextRequestId] = HelpRequest({
+            asker: msg.sender,
+            helper: address(0),
+            reward: msg.value,
+            description: _description,
+            isCompleted: false,
+            isResolved: false
+        });
+
+        emit HelpRequested(nextRequestId, msg.sender, msg.value);
+        nextRequestId++;
+    }
+
+    /**
+     * @notice A helper "claims" the task to show they are working on it.
+     */
+    function claimTask(uint256 _requestId) external {
+        HelpRequest storage request = requests[_requestId];
+        require(!request.isCompleted, "Already completed");
+        require(request.helper == address(0), "Task already claimed");
+
+        request.helper = msg.sender;
+        emit HelpProvided(_requestId, msg.sender);
+    }
+
+    /**
+     * @notice The asker confirms help was received and releases the reward.
+     */
+    function resolveHelp(uint256 _requestId) external nonReentrant {
+        HelpRequest storage request = requests[_requestId];
+        require(msg.sender == request.asker, "Only asker can resolve");
+        require(!request.isResolved, "Already resolved");
+        require(request.helper != address(0), "No helper assigned");
+
+        request.isResolved = true;
+        request.isCompleted = true;
+
+        payable(request.helper).transfer(request.reward);
+        emit RewardReleased(_requestId, request.helper, request.reward);
+    }
+}
